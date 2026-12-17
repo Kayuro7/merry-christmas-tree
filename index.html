@@ -76,13 +76,14 @@
   }
   @media (max-width: 640px) {
     #musicBtn {
-      top: 38px;
-      right: 18px;
-      gap: 5px;
-      padding: 5px 10px 5px 8px;
-      font-size: 10.5px;
+      top: 36px;
+      right: 16px;
+      gap: 6px;
+      padding: 8px 12px 8px 10px;
+      font-size: 11.5px;
+      min-height: 32px;
     }
-    #musicBtn .music-icon { font-size: 12px; }
+    #musicBtn .music-icon { font-size: 13px; }
   }
 </style>
 </head>
@@ -2786,15 +2787,6 @@
     if (!paused && !dragging) angle += 0.22 * dt;
     if (angle > TAU || angle < -TAU) angle %= TAU;
 
-    // 音乐淡入
-    if (bgm && musicRampIn) {
-      const target = bgm.paused ? 0 : MUSIC_VOLUME;
-      const diff = target - bgm.volume;
-      if (Math.abs(diff) > 0.002) {
-        bgm.volume = clamp(bgm.volume + clamp(diff, -dt * 0.9, dt * 0.9), 0, 1);
-      }
-    }
-
     if (sim > 0) updateAtmosphere(sim);
 
     render();
@@ -2875,7 +2867,6 @@
   let bgm = null;
   let musicWanted = true;
   let musicToggledByUser = false;
-  let musicRampIn = false;
   const MUSIC_VOLUME = 0.55;
 
   function updateMusicUI() {
@@ -2894,7 +2885,7 @@
   function playMusic() {
     if (!bgm || !musicWanted) return;
     try {
-      bgm.volume = 0;
+      bgm.volume = MUSIC_VOLUME;
       const p = bgm.play();
       if (p && p.catch) p.catch(() => updateMusicUI());
     } catch (_) {}
@@ -2903,7 +2894,7 @@
   function initMusic() {
     bgm = document.getElementById('bgm');
     if (!bgm) return;
-    bgm.volume = 0;
+    bgm.volume = MUSIC_VOLUME;
 
     const btn = document.getElementById('musicBtn');
     if (btn) {
@@ -2921,17 +2912,14 @@
       });
     }
 
-    bgm.addEventListener('playing', () => {
-      musicRampIn = true;
-      updateMusicUI();
-    });
+    bgm.addEventListener('playing', updateMusicUI);
     bgm.addEventListener('pause', updateMusicUI);
     bgm.addEventListener('error', () => {
       const label = document.getElementById('musicLabel');
       if (label) label.textContent = '音乐加载失败';
     });
 
-    // 浏览器通常禁止无交互自动播放：先自动试一次，不行就在用户第一次点击 / 拖动 / 按键时开始
+    // 浏览器通常禁止无交互自动播放：先自动试一次；不行时在手机第一次轻触 / 点击 / 按键时开始
     playMusic();
     updateMusicUI();
     const startOnGesture = (e) => {
@@ -2939,7 +2927,32 @@
       if (musicWanted && bgm.paused) playMusic();
     };
     window.addEventListener('pointerdown', startOnGesture, { passive: true });
+    window.addEventListener('touchend', startOnGesture, { passive: true });
+    window.addEventListener('click', startOnGesture, { passive: true });
     window.addEventListener('keydown', startOnGesture);
+
+    // 微信内置浏览器：通过 JSBridge 解锁音频播放
+    const unlockByWeixin = () => {
+      if (!musicWanted || !bgm || !bgm.paused) return;
+      try {
+        if (window.WeixinJSBridge && window.WeixinJSBridge.invoke) {
+          window.WeixinJSBridge.invoke('getNetworkType', {}, () => {
+            if (musicWanted && bgm.paused) playMusic();
+          });
+        } else {
+          playMusic();
+        }
+      } catch (_) {
+        playMusic();
+      }
+    };
+    document.addEventListener('WeixinJSBridgeReady', unlockByWeixin);
+    if (window.WeixinJSBridge) unlockByWeixin();
+
+    // 从后台切回页面时恢复播放
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && musicWanted && bgm.paused) playMusic();
+    });
   }
 
   if (document.readyState === 'loading') {
